@@ -123,10 +123,10 @@
         <li>অ্যাপে <b>Test Connection</b> চাপুন। সফল হলে key-এর কোণায় বাতি <b>সবুজ</b> জ্বলবে।</li>
       </ol>
       <div class="legend">
-        <span><i class="led on"></i> Connected (১০ মিনিটের মধ্যে অ্যাপ থেকে সাড়া)</span>
-        <span><i class="led warn"></i> আগে কানেক্ট ছিল, এখন চুপ</span>
-        <span><i class="led off"></i> কানেক্ট হয়নি / বন্ধ</span>
+        <span><i class="led on"></i> Connected (গত ২০ সেকেন্ডে অ্যাপ থেকে সাড়া এসেছে)</span>
+        <span><i class="led off"></i> Not connected / Gateway OFF</span>
       </div>
+      <p class="hint" style="margin:10px 0 0">ওয়েবসাইট শুধু অ্যাপের পাঠানো সাড়া দেখতে পায়। অ্যাপ থেকে সাড়া না এলে (বন্ধ, URL/Key ভুল, নেট নেই) ২০ সেকেন্ড পর বাতি <b>লাল</b> হবে। সাড়া এলেই <b>সবুজ</b>। URL বা Key ঠিক আছে কিনা এখনই দেখতে key-র নিচের <b>Test</b> বাটন চাপুন।</p>
     </div>
 
     <div class="topbar">
@@ -159,7 +159,8 @@
   var SB_URL = "https://ekdyylbwgapxwsldaeoh.supabase.co";
   var SB_KEY = "sb_publishable_l2b_NxYHtwZTlg5Dg_mScQ_l5Gvjj96";
   var HOOK_URL = SB_URL + "/functions/v1/obs-webhook";
-  var ONLINE_MS = 10 * 60 * 1000;
+  // Green only if the app contacted the server within this many seconds. Change here if needed.
+  var ONLINE_SEC = 20;
 
   /* ---- uses the SAME login as the main site (localStorage 'sbRefresh') ---- */
   var SB = { token: "", exp: 0, pending: null };
@@ -268,31 +269,57 @@
     return f;
   }
 
+  var fetchedAt = Date.now();
+  var refs = {};
+  function ageSec(k){
+    if (k.ping_age_sec == null) return null;
+    return Number(k.ping_age_sec) + (Date.now() - fetchedAt) / 1000;
+  }
   function statusOf(k){
     if (!k.enabled) return { cls:"off", text:"Disabled" };
-    if (!k.last_ping_at) return { cls:"off", text:"Not connected" };
-    if (Date.now() - new Date(k.last_ping_at).getTime() <= ONLINE_MS) return { cls:"on", text:"Connected" };
-    return { cls:"warn", text:"Idle" };
+    var a = ageSec(k);
+    if (a != null && a <= ONLINE_SEC) return { cls:"on", text:"Connected" };
+    return { cls:"off", text:"Not connected" };
+  }
+  function agoText(sec){
+    sec = Math.max(0, Math.floor(sec));
+    if (sec < 60) return sec + " sec ago";
+    if (sec < 3600) return Math.floor(sec/60) + " min ago";
+    if (sec < 86400) return Math.floor(sec/3600) + " hr ago";
+    return Math.floor(sec/86400) + " day ago";
+  }
+  // updates light + text in place (no redraw), so nothing flickers or loses selection
+  function updateStatuses(){
+    keysCache.forEach(function(k){
+      var r = refs[k.id]; if (!r) return;
+      var st = statusOf(k);
+      r.status.className = "status " + st.cls;
+      r.label.textContent = st.text;
+      r.led.className = "led " + st.cls;
+      var a = ageSec(k);
+      r.meta.textContent = "Last contact: " + (a != null ? agoText(a) + (k.last_event ? " (" + k.last_event + ")" : "") : "never") +
+        "  |  Last SMS: " + (k.last_payment_at ? ago(k.last_payment_at) : "none");
+    });
   }
 
   function render(){
-    var box = $("keys"); box.innerHTML = "";
+    var box = $("keys"); box.innerHTML = ""; refs = {};
     if (!keysCache.length) {
       var c0 = el("div","card"); c0.appendChild(el("div","empty","এখনো কোনো API Key নেই। উপরের Create API Key চাপুন।"));
       box.appendChild(c0); return;
     }
     keysCache.forEach(function(k){
       var c = el("div","card");
-      var st = statusOf(k);
-      var s = el("div","status " + st.cls);
-      s.appendChild(el("span",null,st.text)); s.appendChild(el("i","led " + st.cls));
+      var s = el("div","status off");
+      var lbl = el("span",null,"..."); var led = el("i","led off");
+      s.appendChild(lbl); s.appendChild(led);
       c.appendChild(s);
 
       c.appendChild(el("div","keyname",k.name));
       if (k.description) c.appendChild(el("div","desc",k.description));
-      c.appendChild(el("div","meta",
-        "Last contact: " + (k.last_ping_at ? fmt(k.last_ping_at) + " (" + ago(k.last_ping_at) + ")" : "none yet") +
-        "  |  Last SMS: " + (k.last_payment_at ? ago(k.last_payment_at) : "none")));
+      var meta = el("div","meta","");
+      c.appendChild(meta);
+      refs[k.id] = { status: s, label: lbl, led: led, meta: meta };
 
       c.appendChild(keyField("Secret API Key", k.api_key, k.id, false));
 
@@ -302,6 +329,10 @@
       inp.onchange = function(){ toggle(k.id, inp.checked); };
       sw.appendChild(inp); sw.appendChild(el("span","t")); sw.appendChild(el("span",null,"Gateway ON"));
       act.appendChild(sw);
+
+      var tb = el("button",null,"Test");
+      tb.onclick = function(){ openTest(k.id); };
+      act.appendChild(tb);
 
       var rg = el("button",null,"Regenerate");
       rg.onclick = function(){
@@ -315,13 +346,16 @@
       c.appendChild(act);
       box.appendChild(c);
     });
+    updateStatuses();
   }
 
   async function loadKeys(force){
     var data = await rpc("obs_keys_list");
-    var j = JSON.stringify(data || []);
     keysCache = data || [];
+    fetchedAt = Date.now();
+    var j = JSON.stringify(keysCache.map(function(k){ return [k.id, k.name, k.description, k.api_key, k.enabled]; }));
     if (force || j !== lastKeysJson) { lastKeysJson = j; render(); }
+    else updateStatuses();
   }
 
   async function loadLog(){
@@ -342,6 +376,57 @@
       tr.appendChild(el("td","st " + (p.used ? "used" : "unused"), p.used ? "Used" : "Unused"));
       tr.appendChild(el("td",null,fmt(p.created_at)));
       tb.appendChild(tr);
+    });
+  }
+
+  /* ---------- live connection test ---------- */
+  function openTest(id){
+    var k0 = keysCache.filter(function(x){ return x.id === id; })[0];
+    if (!k0) return;
+    openModal(function(m, close){
+      m.appendChild(el("h3",null,"কানেকশন টেস্ট: " + k0.name));
+      var msg = el("p",null,"");
+      var big = el("div",null,""); big.style.cssText = "font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:10px;margin:12px 0";
+      function paint(cls, text){
+        big.innerHTML = "";
+        big.appendChild(el("i","led " + cls));
+        big.appendChild(el("span",null,text));
+        big.style.color = cls === "on" ? "var(--ok)" : (cls === "off" ? "var(--bad)" : "var(--accent)");
+      }
+      m.appendChild(msg); m.appendChild(big);
+      var b = el("div","btns");
+      var cancel = el("button",null,"Close"); cancel.onclick = close;
+      var again = el("button","pri","Try again"); again.style.display = "none";
+      b.appendChild(cancel); b.appendChild(again); m.appendChild(b);
+
+      var running = 0;
+      async function run(){
+        var my = ++running;
+        again.style.display = "none";
+        var k1 = keysCache.filter(function(x){ return x.id === id; })[0] || k0;
+        if (!k1.enabled) { msg.textContent = "আগে এই key-র Gateway ON করুন, তারপর টেস্ট করুন।"; paint("off","Gateway OFF"); return; }
+        var base = k1.last_ping_at;
+        msg.textContent = "এখন OBS SMS Reader অ্যাপে Test Connection (বা Test Ping) চাপুন। আমি ৩০ সেকেন্ড অপেক্ষা করছি...";
+        var end = Date.now() + 30000;
+        while (Date.now() < end) {
+          if (!m.isConnected || my !== running) return;
+          paint("", "অপেক্ষা করছি... " + Math.ceil((end - Date.now())/1000) + "s");
+          try{ await loadKeys(false); }catch(e){}
+          var cur = keysCache.filter(function(x){ return x.id === id; })[0];
+          if (cur && cur.last_ping_at && cur.last_ping_at !== base) {
+            paint("on","Connected");
+            msg.textContent = "অ্যাপ থেকে সাড়া পেয়েছি (" + (cur.last_event || "ping") + "). URL আর Key ঠিক আছে।";
+            return;
+          }
+          await new Promise(function(r){ setTimeout(r, 1200); });
+        }
+        if (!m.isConnected || my !== running) return;
+        paint("off","Not connected");
+        msg.textContent = "৩০ সেকেন্ডে অ্যাপ থেকে কিছু আসেনি। অ্যাপে URL আর Secret Key অক্ষরে অক্ষরে মিলিয়ে দেখুন (একটা অক্ষর ভুল হলেও কানেক্ট হবে না), তারপর আবার Test চাপুন।";
+        again.style.display = "";
+      }
+      again.onclick = run;
+      run();
     });
   }
 
@@ -424,8 +509,8 @@
     $("gate").style.display = "none"; $("app").style.display = "";
     await loadLog();
     setInterval(loadLog, 5000);
-    setInterval(function(){ loadKeys(false).catch(function(){}); }, 5000);
-    setInterval(render, 30000);
+    setInterval(function(){ loadKeys(false).catch(function(){}); }, 3000);
+    setInterval(updateStatuses, 1000);
   }
   boot();
 })();
