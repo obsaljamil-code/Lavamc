@@ -1319,6 +1319,7 @@ document.addEventListener('click', function(e){
     <button class="tabbtn" data-tab="server">🌐 Server IP</button>
     <button class="tabbtn" data-tab="ranks">🛒 Rank (Store)</button>
     <button class="tabbtn" data-tab="pay">💳 Payment</button>
+    <button class="tabbtn" data-tab="obsgw">🔑 OBS API Key</button>
     <button class="tabbtn" data-tab="cmds">⌨️ Rank কমান্ড</button>
     <button class="tabbtn" data-tab="wallets">👛 ওয়ালেট ম্যানেজার</button>
     <button class="tabbtn" data-tab="rwds">🪙 Rewards</button>
@@ -4202,12 +4203,14 @@ function renderAdmin(){
 }
 $('adminBody').addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if(!g) return;
+  if(g.dataset.go === 'obsgw'){ location.href = '/obs-gateway'; return; }   // আলাদা OBS API Key পেজ (শুধু Admin)
   adminTab = g.dataset.go; renderAdmin(); window.scrollTo(0, 0);
 });
 
 $('adminTabs').addEventListener('click', e => {
   const b = e.target.closest('[data-tab]');
   if(!b) return;
+  if(b.dataset.tab === 'obsgw'){ location.href = '/obs-gateway'; return; }
   adminTab = b.dataset.tab;
   renderAdmin();
 });

@@ -3,6 +3,7 @@ Allow: /
 Disallow: /chat
 Disallow: /rewards
 Disallow: /admin
+Disallow: /obs-gateway
 Disallow: /report
 
 Sitemap: https://lavamc.dpdns.org/sitemap.xml
